@@ -104,6 +104,8 @@ export default function App() {
  const [tab,setTab]=useState<"dashboard"|"new"|"followup"|"categories"|"detail">("dashboard");
  const [selectedRecord,setSelectedRecord]=useState<Inspection|null>(null);
  const [online,setOnline]=useState(navigator.onLine); const [syncBusy,setSyncBusy]=useState(false); const [records,setRecords]=useState<Inspection[]>([]);
+ const [localRecordsReady,setLocalRecordsReady]=useState(false);
+ const autoSyncUserRef=useRef<string|null>(null);
  const [projectCode,setProjectCode]=useState("26.0178.TES.19"); const [region,setRegion]=useState("Kozan"); const [contractor,setContractor]=useState("Soner Grup Enerji"); const [inspector,setInspector]=useState(""); const [crew,setCrew]=useState(""); const [inspectionDate,setInspectionDate]=useState(new Date().toISOString().slice(0,10));
  const [items,setItems]=useState<InspectionItem[]>(blankItems()); const [responsible,setResponsible]=useState(""); const [dueDate,setDueDate]=useState(""); const [findingDescription,setFindingDescription]=useState(""); const [message,setMessage]=useState("");
  const [inspectorSignature,setInspectorSignature]=useState(""); const [auditeeSignature,setAuditeeSignature]=useState(""); const [auditeeName,setAuditeeName]=useState("");
@@ -168,7 +170,7 @@ export default function App() {
    setSession(null);setProfile(null);setTab("dashboard");
  }
 
- useEffect(()=>{getInspectionsLocal().then(setRecords);const on=()=>setOnline(true),off=()=>setOnline(false);window.addEventListener("online",on);window.addEventListener("offline",off);return()=>{window.removeEventListener("online",on);window.removeEventListener("offline",off)}},[]);
+ useEffect(()=>{let alive=true;getInspectionsLocal().then(data=>{if(alive){setRecords(data);setLocalRecordsReady(true)}});const on=()=>setOnline(true),off=()=>setOnline(false);window.addEventListener("online",on);window.addEventListener("offline",off);return()=>{alive=false;window.removeEventListener("online",on);window.removeEventListener("offline",off)}},[]);
  useEffect(()=>{localStorage.setItem(CATEGORY_KEY,JSON.stringify(categories))},[categories]);
  const findings=useMemo(()=>items.filter(x=>x.status==="non_compliant").length,[items]);
  const setItem=(id:string,patch:Partial<InspectionItem>)=>setItems(old=>old.map(x=>x.id===id?{...x,...patch}:x));
@@ -286,6 +288,14 @@ export default function App() {
      setMessage(`Senkronizasyon tamamlanamadı: ${detail}. Yerel kayıtlarınız korunuyor.`);
    }finally{setSyncBusy(false);}
  }
+ useEffect(()=>{
+   if(!session){autoSyncUserRef.current=null;return;}
+   if(!localRecordsReady||!profile||!profile.active||profileLoading||!online||syncBusy)return;
+   const userId=session.user.id;
+   if(autoSyncUserRef.current===userId)return;
+   autoSyncUserRef.current=userId;
+   void syncPending();
+ },[session,profile,profileLoading,localRecordsReady,online,syncBusy,records]);
  async function updateFollowup(recordId:string,itemId:string,patch:Partial<InspectionItem>){
    const current=records.find(r=>r.id===recordId);if(!current)return;
    const updated={...current,items:current.items.map(item=>item.id===itemId?{...item,...patch}:item)};
