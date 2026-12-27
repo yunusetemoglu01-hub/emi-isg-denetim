@@ -1,0 +1,10 @@
+{
+  "name": "EMİ İSG Denetim",
+  "short_name": "EMİ İSG",
+  "description": "Enerji dağıtım sektörü dijital İSG saha denetimi",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f7fb",
+  "theme_color": "#142b43",
+  "icons": []
+}
