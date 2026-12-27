@@ -121,6 +121,9 @@ export default function App() {
  const [profile,setProfile]=useState<{full_name:string;role:string;active:boolean}|null>(null);
  const [profileLoading,setProfileLoading]=useState(false);
  const [authNotice,setAuthNotice]=useState("");
+ const [passwordRecovery,setPasswordRecovery]=useState(false);
+ const [newPassword,setNewPassword]=useState("");
+ const [confirmNewPassword,setConfirmNewPassword]=useState("");
  async function loadProfile(userId:string){
    if(!supabase)return;
    setProfileLoading(true);
@@ -141,7 +144,8 @@ export default function App() {
      if(data.session)await loadProfile(data.session.user.id);
      setAuthLoading(false);
    });
-   const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,nextSession)=>{
+   const {data:{subscription}}=supabase.auth.onAuthStateChange((event,nextSession)=>{
+     if(event === "PASSWORD_RECOVERY"){setPasswordRecovery(true);setAuthError("");setAuthNotice("");}
      setSession(nextSession);
      if(!nextSession){setProfile(null);setProfileLoading(false);setAuthLoading(false);return;}
      window.setTimeout(()=>{void loadProfile(nextSession.user.id);},0);
@@ -162,6 +166,21 @@ export default function App() {
    const {error}=await supabase.auth.resetPasswordForEmail(authEmail.trim(),{redirectTo});
    if(error)setAuthError(error.message);
    else setAuthNotice("Parola sıfırlama bağlantısı e-posta adresinize gönderildi. Gelen kutunuzu ve spam klasörünü kontrol edin.");
+   setAuthBusy(false);
+ }
+ async function updateRecoveredPassword(event:React.FormEvent){
+   event.preventDefault();
+   if(!supabase)return;
+   setAuthError("");setAuthNotice("");
+   if(newPassword.length<8){setAuthError("Yeni parola en az 8 karakter olmalıdır.");return;}
+   if(newPassword!==confirmNewPassword){setAuthError("Yeni parolalar birbiriyle eşleşmiyor.");return;}
+   setAuthBusy(true);
+   const {error}=await supabase.auth.updateUser({password:newPassword});
+   if(error){setAuthError("Parola güncellenemedi: "+error.message);setAuthBusy(false);return;}
+   setPasswordRecovery(false);setNewPassword("");setConfirmNewPassword("");setAuthPassword("");
+   await supabase.auth.signOut();
+   setSession(null);setProfile(null);
+   setAuthNotice("Parolanız başarıyla güncellendi. Yeni parolanızla giriş yapabilirsiniz.");
    setAuthBusy(false);
  }
  async function signOut(){
@@ -320,6 +339,7 @@ export default function App() {
 
  if(authLoading||profileLoading)return <div className="auth-screen"><div className="auth-card"><div className="brand-mark"><ShieldCheck size={26}/></div><h1>EMİ İSG DENETİM</h1><p>Güvenli oturum kontrol ediliyor...</p></div></div>;
  if(!supabase)return <div className="auth-screen"><div className="auth-card"><div className="brand-mark"><ShieldCheck size={26}/></div><h1>EMİ İSG DENETİM</h1><p>Supabase bağlantı ayarları bulunamadı.</p><small>.env dosyasındaki VITE_SUPABASE_URL ve VITE_SUPABASE_PUBLISHABLE_KEY bilgilerini kontrol edin.</small></div></div>;
+ if(passwordRecovery && session)return <div className="auth-screen"><form className="auth-card" onSubmit={updateRecoveredPassword}><div className="brand-mark"><ShieldCheck size={26}/></div><span className="eyebrow">EMİ GRUP · HESAP GÜVENLİĞİ</span><h1>Yeni parola belirle</h1><p>Hesabınız için yeni bir parola oluşturun.</p><label>Yeni parola<input type="password" autoComplete="new-password" minLength={8} required value={newPassword} onChange={e=>setNewPassword(e.target.value)} placeholder="En az 8 karakter"/></label><label>Yeni parola tekrar<input type="password" autoComplete="new-password" minLength={8} required value={confirmNewPassword} onChange={e=>setConfirmNewPassword(e.target.value)} placeholder="Yeni parolanızı tekrar yazın"/></label>{authError&&<div className="auth-error">{authError}</div>}<button className="primary auth-submit" type="submit" disabled={authBusy}>{authBusy?"Kaydediliyor...":"Parolayı kaydet"}</button><small>Parolanız kaydedildikten sonra yeniden giriş yapmanız istenecektir.</small></form></div>;
  if(!session)return <div className="auth-screen"><form className="auth-card" onSubmit={signIn}><div className="brand-mark"><ShieldCheck size={26}/></div><span className="eyebrow">EMİ GRUP · DİJİTAL SAHA YÖNETİMİ</span><h1>EMİ İSG DENETİM</h1><p>Devam etmek için hesabınızla giriş yapın.</p><label>E-posta adresi<input type="email" autoComplete="username" required value={authEmail} onChange={e=>setAuthEmail(e.target.value)} placeholder="ornek@firma.com"/></label><label>Parola<input type="password" autoComplete="current-password" required value={authPassword} onChange={e=>setAuthPassword(e.target.value)} placeholder="Parolanız"/></label>{authError&&<div className="auth-error">{authError}</div>}{authNotice&&<div className="auth-success">{authNotice}</div>}<button className="primary auth-submit" type="submit" disabled={authBusy}>{authBusy?"Kontrol ediliyor...":"Giriş yap"}</button><button className="auth-link" type="button" onClick={requestPasswordReset} disabled={authBusy}>Parolamı unuttum</button><small>Hesap erişimi için sistem yöneticinizle iletişime geçin.</small></form></div>;
  if(!profile||!profile.active)return <div className="auth-screen"><div className="auth-card"><div className="brand-mark"><ShieldCheck size={26}/></div><h1>Hesap yetkisi bulunamadı</h1><p>{authError||"Bu kullanıcı için aktif profil tanımlanmamış."}</p><button className="primary auth-submit" onClick={signOut}>Çıkış yap</button></div></div>;
  return <div className="app-shell"><aside className="sidebar"><div className="brand"><div className="brand-mark"><ShieldCheck size={23}/></div><div><strong>EMİ İSG DENETİM</strong><small>Dijital saha yönetimi</small></div></div><nav>
