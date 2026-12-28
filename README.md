@@ -40,3 +40,16 @@ Dashboard üzerindeki "Bulutla senkronize et" düğmesi, yerel denetimleri `insp
 \n## v0.6.5 - Şantiye şefi rolü
 \nYeni rol anahtarı `site_chief` eklendi. Şantiye şefi, İSG uzmanı gibi tüm firma ve projelerde denetim yapabilir; tüm aktif kullanıcıların görebildiği denetim kayıtlarına erişir. Şantiye şefi ve İSG uzmanı denetim kayıtlarını güncelleyebilir; silme yetkisi yalnızca yöneticidedir.
 \nSupabase SQL Editor'de `supabase/migrations/20261226_site_chief_role.sql` dosyasındaki migration bir kez çalıştırılmalıdır. Denetlenen firmalara e-posta gönderimi sonraki geliştirme aşamasıdır; bu sürüm e-posta göndermez.
+
+## v0.6.8 – Admin kullanıcı yönetimi
+
+- Kullanıcı Yönetimi menüsü yalnızca `admin` rolüne görünür.
+- Admin, e-posta daveti göndererek yeni kullanıcı oluşturabilir; ilk parola kullanıcı tarafından davet bağlantısında belirlenir.
+- Admin kullanıcıların rolünü ve aktif/pasif durumunu değiştirebilir.
+- Kullanıcı yönetimi işlemleri `supabase/functions/admin-users` Edge Function üzerinden yapılır. Service Role anahtarı tarayıcıya veya Vercel değişkenlerine eklenmez.
+
+### Supabase'e Edge Function dağıtımı
+
+Supabase Dashboard > Edge Functions > Deploy a new function bölümünden `admin-users` fonksiyonunu oluşturun ve `supabase/functions/admin-users/index.ts` içeriğini yükleyin. Ortam değişkenleri Supabase tarafından sağlanan `SUPABASE_URL`, `SUPABASE_ANON_KEY` ve `SUPABASE_SERVICE_ROLE_KEY` olmalıdır. `SUPABASE_SERVICE_ROLE_KEY` değerini asla istemciye, GitHub'a veya Vercel'in `VITE_` değişkenlerine koymayın.
+
+Fonksiyonun `admin-users` adıyla dağıtılması gerekir. Davet e-postasındaki yönlendirme için Supabase Authentication > URL Configuration bölümünde uygulamanın Site URL ve Redirect URLs değerleri tanımlı olmalıdır.
