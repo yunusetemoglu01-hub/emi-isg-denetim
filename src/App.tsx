@@ -19,6 +19,52 @@ const DEFAULT_CATEGORIES: FindingCategory[] = [
 const blankItems = (): InspectionItem[] => SEED_ITEMS.map(x => ({ ...x, status: "pending", note: "" }));
 const newId = () => `ISG-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 const htmlEscape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]!));
+
+// Compress only newly selected photos; existing saved images remain untouched.
+async function compressNewPhoto(file: File): Promise<string> {
+ if (!file.type.startsWith("image/") || file.type === "image/svg+xml" || file.size <= 500 * 1024) {
+  return await new Promise((resolve, reject) => {
+   const reader = new FileReader();
+   reader.onload = () => resolve(String(reader.result));
+   reader.onerror = () => reject(new Error("Fotoğraf okunamadı."));
+   reader.readAsDataURL(file);
+  });
+ }
+ let bitmap: ImageBitmap | null = null;
+ try {
+  bitmap = await createImageBitmap(file);
+  const maxEdge = 1600;
+  const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Fotoğraf işlenemedi.");
+  // White background avoids black/transparent areas when converting PNG photos to JPEG.
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise<Blob>((resolve, reject) => {
+   canvas.toBlob(value => value ? resolve(value) : reject(new Error("Fotoğraf sıkıştırılamadı.")), "image/jpeg", 0.78);
+  });
+  return await new Promise((resolve, reject) => {
+   const reader = new FileReader();
+   reader.onload = () => resolve(String(reader.result));
+   reader.onerror = () => reject(new Error("Sıkıştırılmış fotoğraf okunamadı."));
+   reader.readAsDataURL(blob);
+  });
+ } catch {
+  // If the browser cannot decode/encode a particular image, keep the original usable.
+  return await new Promise((resolve, reject) => {
+   const reader = new FileReader();
+   reader.onload = () => resolve(String(reader.result));
+   reader.onerror = () => reject(new Error("Fotoğraf okunamadı."));
+   reader.readAsDataURL(file);
+  });
+ } finally {
+  bitmap?.close();
+ }
+}
 function printInspection(record: Inspection) {
  const statusLabel = (s: CheckStatus) => s === "compliant" ? "Uygun" : s === "non_compliant" ? "Uygun Değil" : s === "not_applicable" ? "Kapsam Dışı" : "—";
  const mark = (s: CheckStatus, expected: CheckStatus, color: string) => `<span class="mark-box ${s === expected ? "selected" : ""}" style="--mark-color:${color}">${s === expected ? "✓" : ""}</span>`;
@@ -82,7 +128,7 @@ function printInspection(record: Inspection) {
  @media print{.meta,.signatures,.footer{break-inside:avoid;page-break-inside:avoid}.check-table{break-inside:auto;page-break-inside:auto}html,body{height:auto;min-height:287mm;max-height:none;overflow:visible}body{zoom:1}.item-row,.group-row{break-inside:avoid;page-break-inside:avoid}}
  </style></head><body>
  <header><div class="brand">EMİ GRUP BİLGİ TEKNOLOJİLERİ A.Ş.</div><h1>YÜKLENİCİ İŞ SAĞLIĞI GÜVENLİĞİ VE ÇEVRE DENETLEME FORMU</h1></header>
- <table class="meta"><tr><td class="label">Denetim Türü:</td><td class="value">${record.inspectionType === "joint" ? "Ortak Denetim" : "Bireysel Denetim"}</td><td class="label">Denetlenen Ad Soyad:</td><td class="value">${htmlEscape(record.auditeeName||"")}</td></tr><tr><td class="label">Denetlenen Yüklenici:</td><td>${htmlEscape(record.contractor)}</td><td class="label">Bağlı İş Birimi:</td><td>${htmlEscape(record.responsible||record.crew||"")}</td></tr><tr><td class="label">Sözleşme/PYP/Grup No:</td><td colspan="3">${htmlEscape(record.projectCode)}</td></tr><tr><td class="label">Denetleme Yapılan Lokasyon:</td><td>${htmlEscape(record.region)}</td><td class="label">Tarih / Saat:</td><td>${htmlEscape(record.inspectionDate)} / ${htmlEscape(time)}</td></tr></table>
+ <table class="meta"><tr><td class="label">Denetleyen Adı Soyadı:</td><td class="value">${htmlEscape(record.inspector||"")}${record.inspectionType === "joint" && record.coInspector ? " / " + htmlEscape(record.coInspector) : ""}</td><td class="label">Denetlenen Ad Soyad:</td><td class="value">${htmlEscape(record.auditeeName||"")}</td></tr><tr><td class="label">Denetlenen Yüklenici:</td><td>${htmlEscape(record.contractor)}</td><td class="label">Bağlı İş Birimi:</td><td>${htmlEscape(record.responsible||record.crew||"")}</td></tr><tr><td class="label">Sözleşme/PYP/Grup No:</td><td colspan="3">${htmlEscape(record.projectCode)}</td></tr><tr><td class="label">Denetleme Yapılan Lokasyon:</td><td>${htmlEscape(record.region)}</td><td class="label">Tarih / Saat:</td><td>${htmlEscape(record.inspectionDate)} / ${htmlEscape(time)}</td></tr></table>
  <div class="signatures">${record.sitePersonnel?.length?`<div style="border:1px solid #333;padding:3px;margin:2px 0"><b>Sahada Bulunan Personel:</b> ${record.sitePersonnel.map(p=>htmlEscape(p.full_name)+(p.job_title?" ("+htmlEscape(p.job_title)+")":"")).join(", ")}</div>`:""}${signature(`${record.inspectorRole||"1. Denetçi"} İmzası`,record.inspector,record.inspectorSignature)}${record.inspectionType === "joint" ? signature(`${record.coInspectorRole||"2. Denetçi"} İmzası`,record.coInspector||"",record.coInspectorSignature) : ""}${signature("Denetlenen Kişi İmzası",record.auditeeName||"",record.auditeeSignature)}</div>
  <div class="status-legend"><span style="color:#08752c">✓ Uygun</span><span style="color:#d00000">✓ Uygun Değil</span><span style="color:#1769c2">✓ Kapsam Dışı</span></div>
  <table class="check-table"><colgroup><col style="width:38%"><col style="width:8%"><col style="width:8%"><col style="width:12%"><col style="width:34%"></colgroup><thead><tr><th class="question">Konu Başlıkları</th><th class="check">Uygun</th><th class="check">Uygun<br>Değil</th><th class="check scope-heading">Kapsam<br>Dışı</th><th class="action">Acil Alınması İstenen Aksiyonlar / Geliştirilmesi Teklif Edilen Aksiyonlar / Olumlu ve Örnek Uygulamalar</th></tr></thead><tbody>${rows}</tbody></table>
@@ -249,7 +295,7 @@ const [inspectorSignature,setInspectorSignature]=useState(""); const [coInspecto
  useEffect(()=>{localStorage.setItem(CATEGORY_KEY,JSON.stringify(categories))},[categories]);
  const findings=useMemo(()=>items.filter(x=>x.status==="non_compliant").length,[items]);
  const setItem=(id:string,patch:Partial<InspectionItem>)=>setItems(old=>old.map(x=>x.id===id?{...x,...patch}:x));
- async function addPhoto(id:string,file?:File){if(!file)return;const reader=new FileReader();reader.onload=()=>setItem(id,{photoName:file.name,photoDataUrl:String(reader.result)});reader.readAsDataURL(file)}
+ async function addPhoto(id:string,file?:File){if(!file)return;try{const photoDataUrl=await compressNewPhoto(file);setItem(id,{photoName:file.name,photoDataUrl});setMessage(file.size>500*1024?"Fotoğraf otomatik sıkıştırılarak eklendi.":"Fotoğraf eklendi.")}catch{setMessage("Fotoğraf eklenemedi. Lütfen farklı bir fotoğraf deneyin.")}}
  async function save(){if(!projectCode.trim()||!inspectorId){setMessage("Proje/sözleşme ve kayıtlı İSG Uzmanı seçimi zorunludur.");return}if(inspectionType==="joint"&&(!coInspectorId||coInspectorId===inspectorId)){setMessage("Ortak denetimde iki farklı denetçi seçin.");return}if(!inspectorSignature||!auditeeSignature||(inspectionType==="joint"&&!coInspectorSignature)){setMessage("Denetçi imzaları ve denetlenen kişi imzası zorunludur.");return}if(items.some(x=>x.status==="non_compliant"&&!x.note.trim()&&!findingDescription.trim())){setMessage("Uygunsuz olarak işaretlenen maddeler için açıklama girin.");return}
  const recordId=newId();const preparedItems=items.map(item=>item.status==="non_compliant"?{...item,followupId:`${recordId}-${item.id}`,followupStatus:"open" as const,followupResponsible:responsible,followupDueDate:dueDate,correctiveAction:item.note||""}:{...item});const record:Inspection={id:recordId,createdAt:new Date().toISOString(),projectCode,region,contractor,inspector,inspectorId,inspectionType,coInspector:inspectionType==="joint"?coInspector:"",coInspectorId:inspectionType==="joint"?coInspectorId:"",inspectorRole:eligibleUsers.find(u=>u.id===inspectorId)?.role?ROLE_LABELS[eligibleUsers.find(u=>u.id===inspectorId)!.role]:"",coInspectorRole:inspectionType==="joint"?(ROLE_LABELS[eligibleUsers.find(u=>u.id===coInspectorId)?.role||""]||"Denetçi"):"",sitePersonnel:sitePersonnel.map(x=>({...x})),crew,inspectionDate,items:preparedItems,responsible,dueDate,findingDescription,inspectorSignature,coInspectorSignature:inspectionType==="joint"?coInspectorSignature:"",auditeeSignature,auditeeName,syncStatus:"local"};await saveInspectionLocal(record);setRecords(await getInspectionsLocal());setMessage(`Denetim cihazınıza kaydedildi: ${record.id}`);setTab("dashboard");setItems(blankItems());setInspectorSignature("");setCoInspectorSignature("");setAuditeeSignature("");setInspectionType("individual");setCoInspectorId("");setSitePersonnel([]);}
 
@@ -380,7 +426,7 @@ const [inspectorSignature,setInspectorSignature]=useState(""); const [coInspecto
  }
  async function addClosurePhoto(recordId:string,itemId:string,file?:File){
    if(!file)return;
-   const reader=new FileReader();reader.onload=async()=>{await updateFollowup(recordId,itemId,{closurePhotoName:file.name,closurePhotoDataUrl:String(reader.result)});};reader.readAsDataURL(file);
+   try{const closurePhotoDataUrl=await compressNewPhoto(file);await updateFollowup(recordId,itemId,{closurePhotoName:file.name,closurePhotoDataUrl});setMessage(file.size>500*1024?"Kapanış fotoğrafı otomatik sıkıştırılarak eklendi.":"Kapanış fotoğrafı eklendi.")}catch{setMessage("Kapanış fotoğrafı eklenemedi. Lütfen farklı bir fotoğraf deneyin.")}
  }
  const allFollowups=records.flatMap(r=>r.items.filter(i=>i.status==="non_compliant").map(i=>({r,i})));
  const followDistricts=Array.from(new Set(allFollowups.map(x=>x.r.region).filter(Boolean))).sort((a,b)=>a.localeCompare(b,"tr"));
