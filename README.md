@@ -70,3 +70,10 @@ Bu sürümde ortak denetimin iki denetçisi de İSG Uzmanı veya Şantiye Şefi 
 Alt yüklenici personel havuzu için Supabase SQL Editor üzerinden `supabase/migrations/20261228_contractor_personnel.sql` dosyasını bir kez çalıştırın. Personel ekleme, düzenleme ve pasife alma yetkisi Admin ve İSG Uzmanındadır. Şantiye Şefi aktif personel listesini okuyabilir; personel yönetemez. Yeni denetimde seçilen personelin adı ve görevi denetim kaydına anlık görüntü olarak eklenir.
 
 Not: Alt yüklenici firma adı mevcut uygulamadaki firma metin alanıyla eşleştirilir. Eşleşme firma adının büyük/küçük harf farkını dikkate almaz; yazımın aynı olması gerekir.
+
+
+## v0.6.13 – Çevrimdışı profil önbelleği
+- Son başarılı ve aktif profil doğrulaması cihazda en fazla 12 saat tutulur.
+- Ağ isteği başarısız olduğunda geçerli önbellek varsa kullanıcı çevrimdışı modda uygulamaya devam edebilir.
+- İnternet geri geldiğinde profil Supabase üzerinden yeniden doğrulanır.
+- Çıkışta ilgili kullanıcıya ait profil önbelleği temizlenir.
