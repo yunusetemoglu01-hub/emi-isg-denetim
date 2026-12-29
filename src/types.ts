@@ -37,6 +37,13 @@ export type Inspection = {
   contractor: string;
   inspector: string;
   inspectorRole?: string;
+  inspectionType?: "individual" | "joint";
+  coInspector?: string;
+  coInspectorRole?: string;
+  coInspectorId?: string;
+  inspectorId?: string;
+  coInspectorSignature?: string;
+  sitePersonnel?: { id?: string; full_name: string; job_title?: string }[];
   crew: string;
   inspectionDate: string;
   items: InspectionItem[];

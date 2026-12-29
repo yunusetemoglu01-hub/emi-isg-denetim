@@ -53,3 +53,20 @@ Dashboard üzerindeki "Bulutla senkronize et" düğmesi, yerel denetimleri `insp
 Supabase Dashboard > Edge Functions > Deploy a new function bölümünden `admin-users` fonksiyonunu oluşturun ve `supabase/functions/admin-users/index.ts` içeriğini yükleyin. Ortam değişkenleri Supabase tarafından sağlanan `SUPABASE_URL`, `SUPABASE_ANON_KEY` ve `SUPABASE_SERVICE_ROLE_KEY` olmalıdır. `SUPABASE_SERVICE_ROLE_KEY` değerini asla istemciye, GitHub'a veya Vercel'in `VITE_` değişkenlerine koymayın.
 
 Fonksiyonun `admin-users` adıyla dağıtılması gerekir. Davet e-postasındaki yönlendirme için Supabase Authentication > URL Configuration bölümünde uygulamanın Site URL ve Redirect URLs değerleri tanımlı olmalıdır.
+
+
+## v0.6.9 – Ortak denetim ve rol kısıtlaması
+- Bireysel / ortak denetim seçeneği eklendi.
+- İSG Uzmanı ve Şantiye Şefi aktif kayıtlı kullanıcılardan seçilir.
+- Ortak denetimde iki denetçi ve denetlenen kişi ayrı ayrı imza atar.
+- Denetim tek kayıt olarak tutulur; liste ve PDF üzerinde ortak denetim ve iki denetçi gösterilir.
+- Başlık Yönetimi yalnızca Admin ve İSG Uzmanı tarafından düzenlenebilir; Şantiye Şefi ve Görüntüleyici erişemez.
+- Ortak denetçi seçim listesi için `supabase/migrations/20261228_joint_inspection_and_heading_roles.sql` migration dosyası Supabase SQL Editor'de bir kez çalıştırılmalıdır.
+
+## v0.6.10 – Ortak denetim ve alt yüklenici personeli
+
+Bu sürümde ortak denetimin iki denetçisi de İSG Uzmanı veya Şantiye Şefi olabilir. Aynı kullanıcı iki denetçi alanında seçilemez. Denetçi görevleri ve imzaları ayrı ayrı denetim kaydına yazılır. Eski denetim kayıtlarında bulunmayan yeni alanlar isteğe bağlıdır; eski kayıtlar korunur.
+
+Alt yüklenici personel havuzu için Supabase SQL Editor üzerinden `supabase/migrations/20261228_contractor_personnel.sql` dosyasını bir kez çalıştırın. Personel ekleme, düzenleme ve pasife alma yetkisi Admin ve İSG Uzmanındadır. Şantiye Şefi aktif personel listesini okuyabilir; personel yönetemez. Yeni denetimde seçilen personelin adı ve görevi denetim kaydına anlık görüntü olarak eklenir.
+
+Not: Alt yüklenici firma adı mevcut uygulamadaki firma metin alanıyla eşleştirilir. Eşleşme firma adının büyük/küçük harf farkını dikkate almaz; yazımın aynı olması gerekir.
