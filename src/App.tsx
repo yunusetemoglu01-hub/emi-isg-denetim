@@ -166,6 +166,9 @@ const [inspectorSignature,setInspectorSignature]=useState(""); const [coInspecto
  const [authError,setAuthError]=useState("");
  const [profile,setProfile]=useState<{full_name:string;role:string;active:boolean}|null>(null);
  const [profileLoading,setProfileLoading]=useState(false);
+ const profileRequestRef=useRef<{userId:string;promise:Promise<void>}|null>(null);
+ const profileLoadedAtRef=useRef<Record<string,number>>({});
+ const refreshSessionInFlightRef=useRef<Promise<void>|null>(null);
  const [userRows,setUserRows]=useState<{id:string;full_name:string;role:string;active:boolean;email?:string}[]>([]);
  const [userName,setUserName]=useState(""); const [userEmail,setUserEmail]=useState(""); const [userRole,setUserRole]=useState("inspector"); const [userBusy,setUserBusy]=useState(false);
  const [authNotice,setAuthNotice]=useState("");
@@ -174,69 +177,78 @@ const [inspectorSignature,setInspectorSignature]=useState(""); const [coInspecto
  const [confirmNewPassword,setConfirmNewPassword]=useState("");
  const PROFILE_CACHE_PREFIX = "emi-isg-profile-cache-v1:";
  const PROFILE_CACHE_MAX_AGE = 12 * 60 * 60 * 1000;
+ const PROFILE_RECHECK_MS = 5 * 60 * 1000;
 
- async function loadProfile(userId:string){
+ async function loadProfile(userId:string,force=false){
    if(!supabase)return;
-   setProfileLoading(true);
-   try {
-     const {data,error}=await supabase.from("profiles").select("full_name,role,active").eq("id",userId).maybeSingle();
-     if(error) throw error;
-     if(!data){
-       setAuthError("Kullanıcı profili bulunamadı. Supabase profiles tablosunu kontrol edin.");
-       setProfile(null);
-     } else if(!data.active){
-       localStorage.removeItem(PROFILE_CACHE_PREFIX+userId);
-       setAuthError("Hesabınız pasif durumda. Sistem yöneticinizle görüşün.");
-       setProfile(data);
-     } else {
-       setProfile(data);
-       setAuthError("");
-       setAuthNotice("");
-       localStorage.setItem(PROFILE_CACHE_PREFIX+userId,JSON.stringify({profile:data,savedAt:Date.now()}));
-     }
-   } catch(error) {
-     const cachedRaw=localStorage.getItem(PROFILE_CACHE_PREFIX+userId);
-     let cached:{profile:{full_name:string;role:string;active:boolean};savedAt:number}|null=null;
-     try { cached=cachedRaw?JSON.parse(cachedRaw):null; } catch { cached=null; }
-     const cacheIsValid=!!cached && cached.profile?.active===true &&
-       typeof cached.savedAt==="number" && Date.now()-cached.savedAt<=PROFILE_CACHE_MAX_AGE;
-     if(cacheIsValid && cached){
-       setProfile(cached.profile);
-       setAuthError("");
-       setMessage("Çevrimdışı mod: Son doğrulanan hesap bilgileri kullanılıyor. Sunucu gerektiren işlemler bağlantı gelene kadar kullanılamaz.");
-     } else {
-       setProfile(null);
-       setAuthError("Kullanıcı profili doğrulanamadı: "+(error instanceof Error?error.message:"Bağlantı hatası")+
-         (cachedRaw?" Çevrimdışı profil kaydının süresi dolmuş. İnternet bağlantısı kurup yeniden deneyin.":""));
-     }
-   } finally {
-     setProfileLoading(false);
+   const cachedRaw=localStorage.getItem(PROFILE_CACHE_PREFIX+userId);
+   let cached:{profile:{full_name:string;role:string;active:boolean};savedAt:number}|null=null;
+   try { cached=cachedRaw?JSON.parse(cachedRaw):null; } catch { cached=null; }
+   const cacheIsValid=!!cached && cached.profile?.active===true &&
+     typeof cached.savedAt==="number" && Date.now()-cached.savedAt<=PROFILE_CACHE_MAX_AGE;
+   // Restore cached profile immediately on tab return, before any network work.
+   if(cacheIsValid && cached){
+     setProfile(cached.profile);
+     setAuthError("");
+     if(!navigator.onLine)setMessage("Çevrimdışı mod: Son doğrulanan hesap bilgileri kullanılıyor. Sunucu gerektiren işlemler bağlantı gelene kadar kullanılamaz.");
+     if(!force && Date.now()-cached.savedAt<PROFILE_RECHECK_MS){setProfileLoading(false);return;}
    }
+   if(!navigator.onLine){setProfileLoading(false);return;}
+   const inFlight=profileRequestRef.current;
+   if(inFlight?.userId===userId){await inFlight.promise;return;}
+   const lastAttempt=profileLoadedAtRef.current[userId]||0;
+   if(!force && Date.now()-lastAttempt<PROFILE_RECHECK_MS){setProfileLoading(false);return;}
+   // Throttle failed attempts too, preventing repeated requests after offline resumes.
+   profileLoadedAtRef.current[userId]=Date.now();
+   setProfileLoading(false);
+   const request=(async()=>{
+    try {
+     const {data,error}=await supabase.from("profiles").select("full_name,role,active").eq("id",userId).maybeSingle();
+     if(error)throw error;
+     profileLoadedAtRef.current[userId]=Date.now();
+     if(!data){setAuthError("Kullanıcı profili bulunamadı. Supabase profiles tablosunu kontrol edin.");setProfile(null);}
+     else if(!data.active){localStorage.removeItem(PROFILE_CACHE_PREFIX+userId);setAuthError("Hesabınız pasif durumda. Sistem yöneticinizle görüşün.");setProfile(data);}
+     else {setProfile(data);setAuthError("");setAuthNotice("");localStorage.setItem(PROFILE_CACHE_PREFIX+userId,JSON.stringify({profile:data,savedAt:Date.now()}));}
+    } catch(error){
+     if(cacheIsValid && cached){setProfile(cached.profile);setAuthError("");setMessage("Çevrimdışı mod: Son doğrulanan hesap bilgileri kullanılıyor. Sunucu gerektiren işlemler bağlantı gelene kadar kullanılamaz.");}
+     else {setAuthError("Kullanıcı profili doğrulanamadı: "+(error instanceof Error?error.message:"Bağlantı hatası")+(cachedRaw?" Çevrimdışı profil kaydının süresi dolmuş. İnternet bağlantısı kurup yeniden deneyin.":""));}
+    }
+   })();
+   profileRequestRef.current={userId,promise:request};
+   try{await request;}finally{if(profileRequestRef.current?.promise===request)profileRequestRef.current=null;}
  }
+
  useEffect(()=>{
    if(!supabase){setAuthLoading(false);return;}
-   let alive=true;
-   supabase.auth.getSession().then(async({data,error})=>{
-     if(!alive)return;
-     if(error)setAuthError("Oturum bilgisi alınamadı: "+error.message);
-     setSession(data.session);
-     if(data.session)await loadProfile(data.session.user.id);
-     setAuthLoading(false);
-   });
    const {data:{subscription}}=supabase.auth.onAuthStateChange((event,nextSession)=>{
      if(event === "PASSWORD_RECOVERY"){setPasswordRecovery(true);setAuthError("");setAuthNotice("");}
      setSession(nextSession);
-     if(!nextSession){setProfile(null);setProfileLoading(false);setAuthLoading(false);return;}
-     window.setTimeout(()=>{void loadProfile(nextSession.user.id);},0);
+     if(!nextSession){setProfile(null);setProfileLoading(false);setAuthLoading(false);profileRequestRef.current=null;return;}
+     // TOKEN_REFRESHED is frequent during tab visibility changes and does not require a profile lookup.
+     if(event==="INITIAL_SESSION"||event==="SIGNED_IN"||event==="USER_UPDATED"){
+       window.setTimeout(()=>{void loadProfile(nextSession.user.id,event==="USER_UPDATED");},0);
+     }
+     setAuthLoading(false);
    });
-   return()=>{alive=false;subscription.unsubscribe();};
+   return()=>subscription.unsubscribe();
+ },[]);
+ useEffect(()=>{
+   const check=()=>{if(navigator.onLine && document.visibilityState!=="hidden")void refreshSessionIfNeeded();};
+   window.addEventListener("online",check);
+   document.addEventListener("visibilitychange",check);
+   const timer=window.setInterval(check,60000);
+   return()=>{window.removeEventListener("online",check);document.removeEventListener("visibilitychange",check);window.clearInterval(timer);};
  },[]);
  async function signIn(event:React.FormEvent){
    event.preventDefault();if(!supabase)return;
+   if(!navigator.onLine){setAuthError("İnternet bağlantısı yok. Daha önce giriş yaptıysanız uygulamaya çıkış yapmadan devam edebilirsiniz. Yeni giriş için internet bağlantısı gereklidir.");return;}
    setAuthBusy(true);setAuthError("");setAuthNotice("");
-   const {error}=await supabase.auth.signInWithPassword({email:authEmail.trim(),password:authPassword});
-   if(error)setAuthError(error.message);
-   setAuthBusy(false);
+   try {
+     const {error}=await supabase.auth.signInWithPassword({email:authEmail.trim(),password:authPassword});
+     if(error)setAuthError(error.message);
+   } catch {
+     setAuthError("Sunucuya bağlanılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.");
+   } finally { setAuthBusy(false); }
  }
  async function requestPasswordReset(){
    if(!supabase||!authEmail.trim()){setAuthError("Parola sıfırlama bağlantısı için e-posta adresinizi yazın.");return;}
@@ -262,6 +274,23 @@ const [inspectorSignature,setInspectorSignature]=useState(""); const [coInspecto
    setAuthNotice("Parolanız başarıyla güncellendi. Yeni parolanızla giriş yapabilirsiniz.");
    setAuthBusy(false);
  }
+ async function refreshSessionIfNeeded(){
+   if(!supabase || !navigator.onLine || document.visibilityState === "hidden")return;
+   if(refreshSessionInFlightRef.current){await refreshSessionInFlightRef.current;return;}
+   const task=(async()=>{
+     try{
+       const {data:{session:current}}=await supabase.auth.getSession();
+       if(!current)return;
+       const expiresAt=(current.expires_at||0)*1000;
+       if(expiresAt>Date.now()+120000)return;
+       const {error}=await supabase.auth.refreshSession();
+       if(error)console.warn("Oturum yenileme ertelendi:",error.message);
+     }catch(error){console.warn("Oturum yenileme sırasında bağlantı hatası.",error);}
+   })();
+   refreshSessionInFlightRef.current=task;
+   try{await task;}finally{if(refreshSessionInFlightRef.current===task)refreshSessionInFlightRef.current=null;}
+ }
+
  async function loadManagedUsers(){
    if(!supabase||profile?.role!=="admin")return;
    setUserBusy(true);setMessage("");
@@ -316,13 +345,22 @@ const [inspectorSignature,setInspectorSignature]=useState(""); const [coInspecto
  }
  async function signOut(){
    if(!supabase)return;
+   if(!navigator.onLine){
+     setMessage("Çevrimdışıyken oturum kapatılamaz. Denetimlerinize devam edebilmeniz için internet bağlantısı gelene kadar oturumunuz açık tutuldu.");
+     return;
+   }
    const userId=session?.user.id;
-   await supabase.auth.signOut();
-   if(userId)localStorage.removeItem(PROFILE_CACHE_PREFIX+userId);
-   setSession(null);setProfile(null);setAuthNotice("");setTab("dashboard");
+   try {
+     const {error}=await supabase.auth.signOut({scope:"local"});
+     if(error){setMessage("Oturum kapatılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.");return;}
+     if(userId)localStorage.removeItem(PROFILE_CACHE_PREFIX+userId);
+     setSession(null);setProfile(null);setAuthNotice("");setTab("dashboard");
+   } catch {
+     setMessage("Sunucu bağlantısı kurulamadı. Oturumunuz açık tutuldu; internet bağlantısı geldiğinde tekrar deneyebilirsiniz.");
+   }
  }
 
- useEffect(()=>{if(!supabase||!profile?.active||!session)return;let alive=true;supabase.from("profiles").select("id,full_name,role,active").eq("active",true).in("role",["admin","inspector","site_chief"]).order("full_name").then(({data,error})=>{if(!alive)return;if(error)setMessage("Denetçi listesi alınamadı: "+error.message);else {setEligibleUsers(data||[]);localStorage.setItem("emi-isg-eligible-users-v1",JSON.stringify(data||[]))}});return()=>{alive=false}},[profile?.active,session?.user.id]);
+ useEffect(()=>{if(!supabase||!profile?.active||!session||!navigator.onLine)return;let alive=true;supabase.from("profiles").select("id,full_name,role,active").eq("active",true).in("role",["admin","inspector","site_chief"]).order("full_name").then(({data,error})=>{if(!alive)return;if(error)setMessage("Denetçi listesi alınamadı: "+error.message);else {setEligibleUsers(data||[]);localStorage.setItem("emi-isg-eligible-users-v1",JSON.stringify(data||[]))}});return()=>{alive=false}},[profile?.active,session?.user.id]);
  useEffect(()=>{if(online&&session?.user.id)void loadProfile(session.user.id)},[online,session?.user.id]);
  useEffect(()=>{if(profile?.active&&session&&online)void loadPersonnel()},[profile?.active,session?.user.id,online]);
  useEffect(()=>{let alive=true;getInspectionsLocal().then(data=>{if(alive){setRecords(data);setLocalRecordsReady(true)}});const on=()=>setOnline(true),off=()=>setOnline(false);window.addEventListener("online",on);window.addEventListener("offline",off);return()=>{alive=false;window.removeEventListener("online",on);window.removeEventListener("offline",off)}},[]);
@@ -498,5 +536,5 @@ const [inspectorSignature,setInspectorSignature]=useState(""); const [coInspecto
  {tab==="followup"&&<section className="panel"><div className="panel-heading"><div><h3>Uygunsuzluk takip tablosu</h3><p>Denetimlerde tespit edilen uygunsuzluklar · {followVisible.length} / {allFollowups.length} kayıt gösteriliyor</p></div><div className="row-actions"><button className="secondary" onClick={syncPending}><RefreshCw size={16}/> Senkronizasyonu kontrol et</button><label className="secondary excel-import"><Plus size={16}/> Excel aktar<input type="file" accept=".xlsx,.xls" onChange={e=>{importFollowups(e.target.files?.[0]);e.currentTarget.value=""}}/></label><button className="primary" onClick={exportFollowups}><ClipboardCheck size={16}/> Excel indir</button></div></div>
  <div className="follow-toolbar"><input value={followSearch} onChange={e=>setFollowSearch(e.target.value)} placeholder="Denetleyen, firma, PYP, sorumlu veya uygunsuzluk ara..."/><select value={followDistrict} onChange={e=>setFollowDistrict(e.target.value)}><option value="all">Tüm ilçeler</option>{followDistricts.map(d=><option key={d} value={d}>{d}</option>)}</select><select value={followStatus} onChange={e=>setFollowStatus(e.target.value)}><option value="all">Tüm durumlar</option><option value="open">Açık</option><option value="in_progress">Devam ediyor</option><option value="completed">Tamamlandı / İSG kontrolü</option><option value="closed">Kapatıldı</option><option value="late">Termin geçti</option></select></div>
  {allFollowups.length===0?<div className="empty"><CheckCircle2 size={34}/><strong>Henüz uygunsuzluk kaydı yok</strong><span>Yeni denetimlerde uygunsuzluk işaretlendiğinde burada listelenir.</span></div>:followVisible.length===0?<div className="empty"><AlertTriangle size={34}/><strong>Filtreye uygun kayıt bulunamadı</strong><span>Arama veya filtreleri değiştirerek tekrar deneyin.</span></div>:<div className="table-wrap follow-table-wrap"><table className="follow-table"><thead><tr>{["DENETLEYEN","DENETLEYENİN GÖREVİ","FİRMA","DENETİM TARİHİ","DENETİM SAATİ","EKİP/TAŞERON","İLÇE","PYPNO","ANA UYGUNSUZLUK","ALT UYGUNSUZLUK","AÇIKLAMA","TERMİN TARİHİ","KAPANIŞ TARİHİ","SONUÇ","ALINAN AKSİYON","ENERJİSA AKSİYON NO","CEZA TUTARI","Sorumlu Şantiye Şefi","Kritiklik Durumu"].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{followVisible.map(({r,i})=>{const st=followState(i);const late=!!i.followupDueDate&&!i.isClosed&&i.followupDueDate<new Date().toISOString().slice(0,10);return <tr key={`${r.id}-${i.id}`} className={late?"late-row":""}><td>{r.inspector}</td><td>{getInspectorRole(r)}</td><td>{r.contractor}</td><td>{r.inspectionDate}</td><td>{r.createdAt?new Date(r.createdAt).toLocaleTimeString("tr-TR",{hour:"2-digit",minute:"2-digit"}):"—"}</td><td>{r.crew}</td><td>{r.region}</td><td>{r.projectCode}</td><td>{i.findingMain||"—"}</td><td>{i.findingSub||"—"}</td><td title={i.note}>{i.note||"—"}</td><td><input aria-label="Termin tarihi" type="date" value={i.followupDueDate||r.dueDate||""} onChange={e=>updateFollowup(r.id,i.id,{followupDueDate:e.target.value})}/></td><td>{i.closedAt?new Date(i.closedAt).toLocaleDateString("tr-TR"):"—"}</td><td><select aria-label="Sonuç" value={st} disabled={!!i.isClosed} onChange={e=>updateFollowup(r.id,i.id,{followupStatus:e.target.value as "open"|"in_progress"|"completed"})}><option value="open">Açık</option><option value="in_progress">Devam ediyor</option><option value="completed">Tamamlandı – İSG kontrolü</option><option value="closed" disabled>Kapatıldı</option></select>{!i.isClosed&&st==="completed"&&<button className="tiny-action" onClick={()=>{const who=prompt("Kapatmayı onaylayan İSG uzmanının adı:");if(who?.trim())updateFollowup(r.id,i.id,{isClosed:true,closedBy:who.trim(),closedAt:new Date().toISOString()})}}>İSG kapat</button>}</td><td><textarea aria-label="Alınan aksiyon" value={i.correctiveAction===i.note?"":(i.correctiveAction||"")} onChange={e=>updateFollowup(r.id,i.id,{correctiveAction:e.target.value})}/></td><td><input aria-label="Enerjisa aksiyon no" value={i.enerjisaActionNo||""} onChange={e=>updateFollowup(r.id,i.id,{enerjisaActionNo:e.target.value})}/></td><td><input aria-label="Ceza tutarı" value={i.penaltyAmount||""} onChange={e=>updateFollowup(r.id,i.id,{penaltyAmount:e.target.value})}/></td><td><input aria-label="Sorumlu şantiye şefi" value={i.siteChief||""} onChange={e=>updateFollowup(r.id,i.id,{siteChief:e.target.value})}/></td><td><select aria-label="Kritiklik durumu" value={i.criticality||""} onChange={e=>updateFollowup(r.id,i.id,{criticality:e.target.value})}><option value="">Seçiniz</option><option value="Kritik">Kritik</option><option value="Kritik Değil">Kritik Değil</option></select></td></tr>})}</tbody></table></div>}</section>}
- <footer><span>© EMİ İSG DENETİM · MVP v0.6.14</span><span><Smartphone size={14}/> Telefon ve bilgisayar uyumlu</span></footer></main></div>;
+ <footer><span>© EMİ İSG DENETİM · MVP v0.6.15</span><span><Smartphone size={14}/> Telefon ve bilgisayar uyumlu</span></footer></main></div>;
 }
